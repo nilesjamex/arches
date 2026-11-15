@@ -1,0 +1,19 @@
+# Machine-specific (Windows GDAL paths, local DB/ES overrides) - must never reach the image.
+historic/settings_local.py
+.env
+.env.*
+
+node_modules
+coverage
+webpack-stats.json
+frontend_configuration
+**/__pycache__
+**/*.pyc
+**/*.log
+*.egg-info
+historic/logs
+historic/staticfiles
+historic/uploadedfiles
+historic/data/raw
+historic/data/clean_data
+.vscode

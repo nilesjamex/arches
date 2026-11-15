@@ -57,19 +57,31 @@ UPLOADED_FILES_DIR = "uploadedfiles"
 SECRET_KEY = os.getenv("Django_Secret_Key")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Defaults to on for local development; docker-compose.yml sets Django_Debug=False.
+DEBUG = os.getenv("Django_Debug", "True").lower() == "true"
 
 ROOT_URLCONF = "historic.urls"
 ROOT_HOSTCONF = "historic.hosts"
 
 DEFAULT_HOST = "historic"
 
-# Modify this line as needed for your project to connect to elasticsearch with a password that you generate
+# The committed password is a local-development default only. Production sets
+# Elastic_Password (and Elastic_Host) through the environment; see docker-compose.yml.
 ELASTICSEARCH_CONNECTION_OPTIONS = {
     "request_timeout": 30,
     "verify_certs": False,
-    "basic_auth": ("elastic", "E1asticSearchforArche5"),
+    "basic_auth": ("elastic", os.getenv("Elastic_Password", "E1asticSearchforArche5")),
 }
+
+# Only override Arches' default host when one is given, so local setups are unchanged.
+if os.getenv("Elastic_Host"):
+    ELASTICSEARCH_HOSTS = [
+        {
+            "scheme": os.getenv("Elastic_Scheme", "http"),
+            "host": os.getenv("Elastic_Host"),
+            "port": int(os.getenv("Elastic_Port", "9200")),
+        }
+    ]
 
 # If you need to connect to Elasticsearch via an API key instead of username/password, use the syntax below:
 # ELASTICSEARCH_CONNECTION_OPTIONS = {"request_timeout": 30, "verify_certs": False, "api_key": "<ENCODED_API_KEY>"}
@@ -103,7 +115,7 @@ LOAD_PACKAGE_ONTOLOGIES = True
 # This is the namespace to use for export of data (for RDF/XML for example)
 # It must point to the url where you host your site
 # Make sure to use a trailing slash
-ARCHES_NAMESPACE_FOR_DATA_EXPORT = "http://localhost:8000/"
+ARCHES_NAMESPACE_FOR_DATA_EXPORT = os.getenv("Site_URL", "http://localhost:8000/")
 
 DATABASES = {
     "default": {
@@ -111,13 +123,14 @@ DATABASES = {
         "AUTOCOMMIT": True,
         "CONN_MAX_AGE": 0,
         "ENGINE": "django.contrib.gis.db.backends.postgis",
-        "HOST": "localhost",
-        "NAME": "historic",
+        # The defaults are for local development; production sets these in the environment.
+        "HOST": os.getenv("Postgres_Host", "localhost"),
+        "NAME": os.getenv("Postgres_DB", "historic"),
         "OPTIONS": {
             "options": "-c cursor_tuple_fraction=1",
         },
-        "PASSWORD": "postgis",
-        "PORT": "5432",
+        "PASSWORD": os.getenv("Postgres_Password", "postgis"),
+        "PORT": os.getenv("Postgres_Port", "5432"),
         "POSTGIS_TEMPLATE": "template_postgis",
         "TEST": {"CHARSET": None, "COLLATION": None, "MIRROR": None, "NAME": None},
         "TIME_ZONE": None,
@@ -191,7 +204,20 @@ TEMPLATES = build_templates_config(
     app_root=APP_ROOT,
 )
 
-ALLOWED_HOSTS = []
+def _env_list(name):
+    """Read a comma-separated environment variable as a list, ignoring blanks."""
+    return [item.strip() for item in os.getenv(name, "").split(",") if item.strip()]
+
+
+# Empty locally, where Django allows localhost while DEBUG is on.
+ALLOWED_HOSTS = _env_list("Django_Allowed_Hosts")
+CSRF_TRUSTED_ORIGINS = _env_list("Django_CSRF_Trusted_Origins")
+
+if not DEBUG:
+    # In production Django sits behind Caddy, which terminates HTTPS and says so in this header.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 SYSTEM_SETTINGS_LOCAL_PATH = os.path.join(
     APP_ROOT, "system_settings", "System_Settings.json"
@@ -282,6 +308,14 @@ CACHES = {
         "LOCATION": "user_permission_cache",
     },
 }
+
+# Production uses memcached (see docker-compose.yml). Arches refuses to run management
+# commands with DEBUG off unless the default cache supports rate-limiting the login views.
+if os.getenv("Memcached_Location"):
+    CACHES["default"] = {
+        "BACKEND": "django.core.cache.backends.memcached.PyMemcacheCache",
+        "LOCATION": os.getenv("Memcached_Location"),
+    }
 
 # Hide nodes and cards in a report that have no data
 HIDE_EMPTY_NODES_IN_REPORT = False
