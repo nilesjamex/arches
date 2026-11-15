@@ -1,0 +1,96 @@
+# Production stack: Caddy (Vue app + HTTPS) -> Django -> PostgreSQL/PostGIS + Elasticsearch.
+# Values come from the .env file next to this one; see .env.example.
+# Only Caddy publishes ports. The database, Elasticsearch and Django stay on the private network.
+
+services:
+  web:
+    build:
+      context: ./search-ui
+      args:
+        VITE_MAPBOX_TOKEN: ${Mapbox_Token:-}
+    restart: unless-stopped
+    environment:
+      Site_Domain: ${Site_Domain:?Set Site_Domain in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - django
+
+  django:
+    build: ./historic
+    restart: unless-stopped
+    environment:
+      Django_Debug: "False"
+      Django_Secret_Key: ${Django_Secret_Key:?Set Django_Secret_Key in .env}
+      Django_Allowed_Hosts: ${Site_Domain}
+      Django_CSRF_Trusted_Origins: https://${Site_Domain}
+      Site_URL: https://${Site_Domain}/
+      Postgres_Host: db
+      Postgres_Password: ${Postgres_Password:?Set Postgres_Password in .env}
+      Elastic_Host: elasticsearch
+      Elastic_Password: ${Elastic_Password:?Set Elastic_Password in .env}
+      Memcached_Location: memcached:11211
+    volumes:
+      - uploaded_files:/app/historic/uploadedfiles
+    depends_on:
+      db:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      memcached:
+        condition: service_started
+
+  memcached:
+    image: memcached:1.6-alpine
+    restart: unless-stopped
+    command: ["memcached", "-m", "128"]
+
+  db:
+    # Same major version as local development (18), so pg_dump/pg_restore work both ways.
+    image: postgis/postgis:18-3.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${Postgres_Password}
+      POSTGRES_DB: historic
+    volumes:
+      # PostgreSQL 18+ images keep data under /var/lib/postgresql/<version>/, so mount the parent.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d historic"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  elasticsearch:
+    # Match the major.minor version you run locally.
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.4
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      # Plain HTTP is fine here: Elasticsearch is only reachable on the private Docker network.
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${Elastic_Password}
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsu elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  pgdata:
+  esdata:
+  uploaded_files:
+  caddy_data:
+  caddy_config:

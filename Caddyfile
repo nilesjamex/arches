@@ -1,0 +1,28 @@
+# One public site: the Vue app, with /api forwarded to Django.
+# Caddy gets and renews the HTTPS certificate for Site_Domain automatically.
+# With Site_Domain=localhost it uses a self-signed certificate, for testing on your machine.
+{$Site_Domain} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# The JSON API. The Arches admin UI is deliberately not exposed.
+	handle /api/* {
+		reverse_proxy django:8000
+	}
+
+	# The Vue app. Unknown paths fall back to index.html so deep links like
+	# /buildings/<id> load the app and Vue Router takes over.
+	handle {
+		root * /srv
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}
