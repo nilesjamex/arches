@@ -2,3 +2,6 @@
 /ENV
 .env
 .env.local
+
+# database dumps (made when deploying; contain the whole database)
+*.dump
